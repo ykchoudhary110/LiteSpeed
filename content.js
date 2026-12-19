@@ -37,9 +37,13 @@
   let badgeHost = null;
   let badgeEl = null;
   let badgeVisible = false;
+  let badgeIsOff = false;
   let badgeFadeTimer = 0;
   let badgeHideTimer = 0;
   let badgeRaf = 0;
+
+  const liveVideos = document.getElementsByTagName('video');
+  const liveAudios = document.getElementsByTagName('audio');
 
   let pendingPatch = null;
   let lastSaveTime = 0;
@@ -71,7 +75,16 @@
   }
 
   function getMediaElements(scanShadow = false) {
-    const media = Array.from(document.querySelectorAll('video, audio'));
+    const hasLight = liveVideos.length > 0 || liveAudios.length > 0;
+    if (hasLight && knownShadowRoots.length === 0) {
+      if (liveAudios.length === 0) return liveVideos;
+      if (liveVideos.length === 0) return liveAudios;
+      return [...liveVideos, ...liveAudios];
+    }
+
+    const media = [];
+    for (let i = 0; i < liveVideos.length; i++) media.push(liveVideos[i]);
+    for (let i = 0; i < liveAudios.length; i++) media.push(liveAudios[i]);
     for (let i = 0; i < knownShadowRoots.length; i++) {
       const sr = knownShadowRoots[i];
       if (sr.host && sr.host.isConnected) {
@@ -160,20 +173,34 @@
     }
   }
 
+  function isEditableElement(el) {
+    if (!(el instanceof Element)) return false;
+    const tag = el.tagName;
+    if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (tag === 'INPUT') {
+      const type = (el.getAttribute('type') || 'text').toLowerCase();
+      return !NON_TEXT_INPUT_TYPES.has(type);
+    }
+    if (el.isContentEditable) return true;
+    const role = el.getAttribute('role');
+    return role === 'textbox' || role === 'searchbox' || role === 'combobox';
+  }
+
   function isEditableTarget(event) {
-    const path = event.composedPath ? event.composedPath() : [event.target];
-    for (let i = 0; i < path.length; i++) {
-      const el = path[i];
-      if (!(el instanceof Element)) continue;
-      const tag = el.tagName;
-      if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
-      if (tag === 'INPUT') {
-        const type = (el.getAttribute('type') || 'text').toLowerCase();
-        if (!NON_TEXT_INPUT_TYPES.has(type)) return true;
+    const target = event.target;
+    if (isEditableElement(target)) return true;
+    if (
+      target instanceof Element &&
+      typeof target.closest === 'function' &&
+      target.closest('[role="textbox"], [role="searchbox"], [role="combobox"]')
+    ) {
+      return true;
+    }
+    if (target instanceof Element && target.shadowRoot && event.composedPath) {
+      const path = event.composedPath();
+      for (let i = 0; i < path.length; i++) {
+        if (isEditableElement(path[i])) return true;
       }
-      if (el.isContentEditable) return true;
-      const role = el.getAttribute('role');
-      if (role === 'textbox' || role === 'searchbox' || role === 'combobox') return true;
     }
     return false;
   }
@@ -242,7 +269,7 @@
         font-variant-numeric: tabular-nums;
         pointer-events: none;
         user-select: none;
-        contain: layout style;
+        contain: layout style paint;
         will-change: opacity, transform;
         opacity: 0;
         transform: translateY(-2px);
@@ -286,9 +313,8 @@
 
   function showBadge(text, media, isOff = false) {
     ensureBadge();
-    if (!mountBadgeHost()) return;
-
-    if (!badgeVisible) {
+    if (!badgeVisible || !badgeHost.isConnected) {
+      if (!mountBadgeHost()) return;
       const primary = findPrimaryVideo(media);
       let top = 16;
       let left = 16;
@@ -301,7 +327,10 @@
     }
 
     badgeEl.textContent = text;
-    badgeEl.classList.toggle('off', isOff);
+    if (badgeIsOff !== isOff) {
+      badgeIsOff = isOff;
+      badgeEl.classList.toggle('off', isOff);
+    }
 
     clearTimeout(badgeFadeTimer);
     clearTimeout(badgeHideTimer);
@@ -367,8 +396,11 @@
     if (event.defaultPrevented || event.isComposing) return;
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
 
-    const key = event.key.toLowerCase();
+    const rawKey = event.key;
+    if (rawKey.length !== 1) return;
+    const key = rawKey.toLowerCase();
     if (key !== 'o' && key !== 'a' && key !== 's' && key !== 'd') return;
+    if (key !== 'o' && !isEnabled) return;
     if (isEditableTarget(event)) return;
 
     if (key === 'o') {
@@ -380,8 +412,6 @@
       saveState({ [ENABLED_KEY]: isEnabled }, true);
       return;
     }
-
-    if (!isEnabled) return;
 
     const media = getMediaElements(true);
     if (media.length === 0) return;
