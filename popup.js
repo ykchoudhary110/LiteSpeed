@@ -22,10 +22,11 @@
   let holdRepeatTimer = 0;
 
   function clampSpeed(value) {
-    const num = Number(value);
-    if (!Number.isFinite(num)) return DEFAULT_SPEED;
-    const clamped = Math.min(MAX_SPEED, Math.max(MIN_SPEED, num));
-    return Math.round(clamped * 1000) / 1000;
+    return globalThis.LiteSpeedBadge.clampSpeed(value);
+  }
+
+  function syncToolbarBadge(speed, enabled) {
+    globalThis.LiteSpeedBadge.update(speed, enabled);
   }
 
   function formatInputValue(speed) {
@@ -60,6 +61,7 @@
     currentSpeed = clampSpeed(nextSpeed);
     isEnabled = true;
     render(currentSpeed, isEnabled, updateInput);
+    syncToolbarBadge(currentSpeed, isEnabled);
     chrome.storage.local.set({ [SPEED_KEY]: currentSpeed, [ENABLED_KEY]: true });
     sendToActiveTab({
       type: 'SET_SPEED',
@@ -72,6 +74,7 @@
   function toggleEnabled() {
     isEnabled = !isEnabled;
     render(currentSpeed, isEnabled, false);
+    syncToolbarBadge(currentSpeed, isEnabled);
     chrome.storage.local.set({ [ENABLED_KEY]: isEnabled });
     sendToActiveTab({
       type: 'SET_ENABLED',
@@ -179,6 +182,7 @@
       currentSpeed = clampSpeed(result[SPEED_KEY]);
       isEnabled = result[ENABLED_KEY] !== false;
       render(currentSpeed, isEnabled, true);
+      syncToolbarBadge(currentSpeed, isEnabled);
       speedInput.focus();
       speedInput.select();
     }

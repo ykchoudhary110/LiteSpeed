@@ -109,6 +109,12 @@
   function saveState(patch) {
     try {
       chrome.storage.local.set(patch);
+      chrome.runtime.sendMessage(
+        { type: 'SYNC_BADGE', speed: targetSpeed, enabled: isEnabled },
+        () => {
+          void chrome.runtime.lastError;
+        }
+      );
     } catch {
       // Ignore if extension context was invalidated after reload.
     }
@@ -306,10 +312,10 @@
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
 
     const key = event.key.toLowerCase();
-    if (key !== 'w' && key !== 'a' && key !== 's' && key !== 'd') return;
+    if (key !== 'o' && key !== 'a' && key !== 's' && key !== 'd') return;
     if (isEditableTarget(event)) return;
 
-    if (key === 'w') {
+    if (key === 'o') {
       if (event.repeat) return;
       isEnabled = !isEnabled;
       const media = getMediaElements(true);
