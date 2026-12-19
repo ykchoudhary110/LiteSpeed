@@ -6,6 +6,7 @@
   const DEFAULT_SPEED = 1.0;
   const STEP = 0.1;
   const SPEED_KEY = 'playbackSpeed';
+  const LAST_SPEED_KEY = 'lastSpeed';
   const ENABLED_KEY = 'enabled';
   const ENFORCE_WINDOW_MS = 2500;
   const BADGE_VISIBLE_MS = 850;
@@ -25,6 +26,7 @@
   ]);
 
   let targetSpeed = DEFAULT_SPEED;
+  let lastSpeed = DEFAULT_SPEED;
   let isEnabled = true;
   let lastLoadTime = 0;
   let enforceCount = 0;
@@ -336,19 +338,29 @@
     if (media.length === 0) return;
 
     let nextSpeed;
+    const patch = {};
     if (key === 'a') {
       nextSpeed = clampSpeed(targetSpeed - STEP);
     } else if (key === 'd') {
       nextSpeed = clampSpeed(targetSpeed + STEP);
     } else {
       if (event.repeat) return;
-      nextSpeed = DEFAULT_SPEED;
+      if (Math.abs(targetSpeed - DEFAULT_SPEED) >= 0.0005) {
+        lastSpeed = targetSpeed;
+        patch[LAST_SPEED_KEY] = lastSpeed;
+        nextSpeed = DEFAULT_SPEED;
+      } else if (Math.abs(lastSpeed - DEFAULT_SPEED) >= 0.0005) {
+        nextSpeed = lastSpeed;
+      } else {
+        nextSpeed = DEFAULT_SPEED;
+      }
     }
 
     targetSpeed = nextSpeed;
+    patch[SPEED_KEY] = targetSpeed;
     applyEffectiveSpeed(media);
     showBadge(formatSpeed(targetSpeed), media, false);
-    saveState({ [SPEED_KEY]: targetSpeed });
+    saveState(patch);
   }
 
   document.addEventListener('emptied', handleMediaLoad, true);
@@ -370,9 +382,10 @@
   );
 
   chrome.storage.local.get(
-    { [SPEED_KEY]: DEFAULT_SPEED, [ENABLED_KEY]: true },
+    { [SPEED_KEY]: DEFAULT_SPEED, [LAST_SPEED_KEY]: DEFAULT_SPEED, [ENABLED_KEY]: true },
     (result) => {
       targetSpeed = clampSpeed(result[SPEED_KEY]);
+      lastSpeed = clampSpeed(result[LAST_SPEED_KEY]);
       isEnabled = result[ENABLED_KEY] !== false;
       if (!isEnabled) return;
       const media = getMediaElements(true);
@@ -383,6 +396,10 @@
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== 'local') return;
     let changed = false;
+
+    if (changes[LAST_SPEED_KEY]) {
+      lastSpeed = clampSpeed(changes[LAST_SPEED_KEY].newValue);
+    }
 
     if (changes[SPEED_KEY]) {
       const nextSpeed = clampSpeed(changes[SPEED_KEY].newValue);

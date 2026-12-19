@@ -6,6 +6,7 @@
   const DEFAULT_SPEED = 1.0;
   const STEP = 0.1;
   const SPEED_KEY = 'playbackSpeed';
+  const LAST_SPEED_KEY = 'lastSpeed';
   const ENABLED_KEY = 'enabled';
 
   const card = document.querySelector('.card');
@@ -59,13 +60,17 @@
     });
   }
 
-  function applySpeed(nextSpeed, updateInput = true) {
+  function applySpeed(nextSpeed, updateInput = true, extraStorage = null) {
     currentSpeed = clampSpeed(nextSpeed);
     isEnabled = true;
     isInputDirty = false;
     render(currentSpeed, isEnabled, updateInput);
     syncToolbarBadge(currentSpeed, isEnabled);
-    chrome.storage.local.set({ [SPEED_KEY]: currentSpeed, [ENABLED_KEY]: true });
+    chrome.storage.local.set({
+      ...(extraStorage || {}),
+      [SPEED_KEY]: currentSpeed,
+      [ENABLED_KEY]: true,
+    });
     sendToActiveTab({
       type: 'SET_SPEED',
       speed: currentSpeed,
@@ -167,7 +172,11 @@
   bindArrowButton(downBtn, -STEP);
 
   resetBtn.addEventListener('click', () => {
-    applySpeed(DEFAULT_SPEED, true);
+    const extra =
+      Math.abs(currentSpeed - DEFAULT_SPEED) >= 0.0005
+        ? { [LAST_SPEED_KEY]: currentSpeed }
+        : null;
+    applySpeed(DEFAULT_SPEED, true, extra);
     speedInput.focus();
     speedInput.select();
   });

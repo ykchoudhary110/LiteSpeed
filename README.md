@@ -7,7 +7,7 @@ An ultra-lightweight Manifest V3 browser extension for Chrome, Edge, and Brave t
 - **On-Screen Video Hotkeys**:
   - `O`: Toggle LiteSpeed **OFF** / **ON** (shows `OFF` or `ON · <speed>` on screen; avoids conflicts with `W`/`A`/`S`/`D` movement while typing or gaming)
   - `A`: Slow down by `0.1x`
-  - `S`: Reset to normal speed (`1.0x`)
+  - `S`: Toggle between normal speed (`1.0x`) and your last used speed (press once for `1.0x`, press again to restore the previous speed)
   - `D`: Speed up by `0.1x`
   - Hotkeys automatically ignore text inputs, search bars, comment boxes, and modifier combos (`Ctrl` / `Alt` / `Cmd` / `Shift`).
 - **Live Toolbar Icon Badge**:
@@ -33,7 +33,7 @@ An ultra-lightweight Manifest V3 browser extension for Chrome, Edge, and Brave t
 
 ## How to Use
 - **Toggle On/Off anytime**: Press `O` (or click the **ON / OFF** pill in the popup). While OFF, `A`/`S`/`D` do nothing and media plays at normal `1.0x`; pressing `O` again turns LiteSpeed back ON and restores your saved speed.
-- **While watching any video/audio**: Press `D` (`+0.1x`), `A` (`-0.1x`), or `S` (`1.0x` normal speed).
+- **While watching any video/audio**: Press `D` (`+0.1x`), `A` (`-0.1x`), or `S` (jump to `1.0x` normal speed, or press `S` again to jump back to your previous speed).
 - **From the toolbar popup**: Click the pinned LiteSpeed icon, type a speed (e.g. `1.25`, `2.5`, `4`) and press `Enter`, click/hold `▲` or `▼`, or click **Normal Speed (1.0x)**.
 
 ## Files & Architecture
