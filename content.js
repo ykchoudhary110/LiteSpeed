@@ -1,0 +1,363 @@
+(() => {
+  'use strict';
+
+  const MIN_SPEED = 0.1;
+  const MAX_SPEED = 16.0;
+  const DEFAULT_SPEED = 1.0;
+  const STEP = 0.1;
+  const STORAGE_KEY = 'playbackSpeed';
+  const ENFORCE_WINDOW_MS = 2500;
+  const BADGE_VISIBLE_MS = 850;
+  const BADGE_FADE_MS = 200;
+
+  const NON_TEXT_INPUT_TYPES = new Set([
+    'button',
+    'checkbox',
+    'color',
+    'file',
+    'hidden',
+    'image',
+    'radio',
+    'range',
+    'reset',
+    'submit',
+  ]);
+
+  let targetSpeed = DEFAULT_SPEED;
+  let lastLoadTime = 0;
+  let enforceCount = 0;
+  let isApplying = false;
+  const hookedShadowRoots = new WeakSet();
+
+  let badgeHost = null;
+  let badgeEl = null;
+  let badgeFadeTimer = 0;
+  let badgeHideTimer = 0;
+
+  function clampSpeed(value) {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return DEFAULT_SPEED;
+    const clamped = Math.min(MAX_SPEED, Math.max(MIN_SPEED, num));
+    return Math.round(clamped * 1000) / 1000;
+  }
+
+  function formatSpeed(value) {
+    const rounded = Math.round(value * 1000) / 1000;
+    return Number.isInteger(rounded) ? `${rounded}.0x` : `${rounded}x`;
+  }
+
+  function hookShadowRoot(sr) {
+    if (hookedShadowRoots.has(sr)) return;
+    hookedShadowRoots.add(sr);
+    sr.addEventListener('emptied', handleMediaLoad, true);
+    sr.addEventListener('loadstart', handleMediaLoad, true);
+    sr.addEventListener('loadedmetadata', handleMediaLoad, true);
+    sr.addEventListener('play', handleMediaPlay, true);
+    sr.addEventListener('playing', handleMediaPlay, true);
+    sr.addEventListener('ratechange', handleRateChange, true);
+  }
+
+  function getMediaElements(includeShadow = false) {
+    const media = Array.from(document.querySelectorAll('video, audio'));
+    if (!includeShadow && media.length > 0) return media;
+
+    const stack = [document];
+    while (stack.length > 0) {
+      const root = stack.pop();
+      if (!root || !root.querySelectorAll) continue;
+      const all = root.querySelectorAll('*');
+      for (let i = 0; i < all.length; i++) {
+        const sr = all[i].shadowRoot;
+        if (sr) {
+          hookShadowRoot(sr);
+          media.push(...sr.querySelectorAll('video, audio'));
+          stack.push(sr);
+        }
+      }
+    }
+    return media;
+  }
+
+  function applySpeedToElement(el, speed) {
+    if (!(el instanceof HTMLMediaElement)) return;
+    if (
+      Math.abs(el.playbackRate - speed) < 0.0005 &&
+      Math.abs(el.defaultPlaybackRate - speed) < 0.0005
+    ) {
+      return;
+    }
+    isApplying = true;
+    try {
+      el.defaultPlaybackRate = speed;
+      el.playbackRate = speed;
+    } catch {
+      // Ignore browser-rejected rates on restricted streams.
+    } finally {
+      isApplying = false;
+    }
+  }
+
+  function applySpeedToList(media, speed) {
+    for (let i = 0; i < media.length; i++) {
+      applySpeedToElement(media[i], speed);
+    }
+  }
+
+  function saveSpeed(speed) {
+    try {
+      chrome.storage.local.set({ [STORAGE_KEY]: speed });
+    } catch {
+      // Ignore if extension context was invalidated after reload.
+    }
+  }
+
+  function isEditableTarget(event) {
+    const path = event.composedPath ? event.composedPath() : [event.target];
+    for (let i = 0; i < path.length; i++) {
+      const el = path[i];
+      if (!(el instanceof Element)) continue;
+      const tag = el.tagName;
+      if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (tag === 'INPUT') {
+        const type = (el.getAttribute('type') || 'text').toLowerCase();
+        if (!NON_TEXT_INPUT_TYPES.has(type)) return true;
+      }
+      if (el.isContentEditable) return true;
+      const role = el.getAttribute('role');
+      if (role === 'textbox' || role === 'searchbox' || role === 'combobox') return true;
+    }
+    return false;
+  }
+
+  function findPrimaryVideo(media) {
+    let best = null;
+    let bestScore = -1;
+    for (let i = 0; i < media.length; i++) {
+      const el = media[i];
+      if (el.tagName !== 'VIDEO') continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 20 || rect.height < 20) continue;
+      if (
+        rect.bottom < 0 ||
+        rect.right < 0 ||
+        rect.top > window.innerHeight ||
+        rect.left > window.innerWidth
+      ) {
+        continue;
+      }
+      const playingBonus = !el.paused && !el.ended ? 1e9 : 0;
+      const score = playingBonus + rect.width * rect.height;
+      if (score > bestScore) {
+        bestScore = score;
+        best = { el, rect };
+      }
+    }
+    return best;
+  }
+
+  function ensureBadge() {
+    if (badgeHost && badgeHost.isConnected) return;
+
+    badgeHost = document.createElement('div');
+    badgeHost.setAttribute('popover', 'manual');
+    const shadow = badgeHost.attachShadow({ mode: 'closed' });
+
+    const style = document.createElement('style');
+    style.textContent = `
+      :host {
+        all: initial;
+        position: fixed;
+        inset: 0;
+        width: 0;
+        height: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        overflow: visible;
+        background: transparent;
+        pointer-events: none;
+        z-index: 2147483647;
+      }
+      .ls-badge {
+        position: fixed;
+        padding: 5px 10px;
+        border-radius: 7px;
+        background: rgba(15, 23, 42, 0.84);
+        color: #f8fafc;
+        border: 1px solid rgba(56, 189, 248, 0.4);
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+        font: 600 13px/1.1 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        letter-spacing: 0.01em;
+        font-variant-numeric: tabular-nums;
+        pointer-events: none;
+        user-select: none;
+        opacity: 0;
+        transform: translateY(-2px);
+        transition: opacity ${BADGE_FADE_MS}ms ease, transform ${BADGE_FADE_MS}ms ease;
+      }
+      .ls-badge.visible {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    `;
+
+    badgeEl = document.createElement('div');
+    badgeEl.className = 'ls-badge';
+
+    shadow.append(style, badgeEl);
+  }
+
+  function mountBadgeHost() {
+    const fs = document.fullscreenElement;
+    const parent =
+      fs && fs.tagName !== 'VIDEO'
+        ? fs
+        : document.body || document.documentElement;
+    if (!parent) return false;
+    if (badgeHost.parentNode !== parent) {
+      parent.appendChild(badgeHost);
+    }
+    try {
+      if (!badgeHost.matches(':popover-open')) {
+        badgeHost.showPopover();
+      }
+    } catch {
+      // Fallback to fixed positioning if Popover API is unavailable.
+    }
+    return true;
+  }
+
+  function showBadge(speed, media) {
+    ensureBadge();
+    if (!mountBadgeHost()) return;
+
+    const primary = findPrimaryVideo(media);
+    let top = 16;
+    let left = 16;
+    if (primary) {
+      left = Math.max(12, Math.min(window.innerWidth - 88, Math.round(primary.rect.left + 14)));
+      top = Math.max(12, Math.min(window.innerHeight - 42, Math.round(primary.rect.top + 14)));
+    }
+
+    badgeEl.style.left = `${left}px`;
+    badgeEl.style.top = `${top}px`;
+    badgeEl.textContent = formatSpeed(speed);
+
+    clearTimeout(badgeFadeTimer);
+    clearTimeout(badgeHideTimer);
+
+    // Force reflow so rapid key presses cleanly keep the badge visible.
+    void badgeEl.offsetWidth;
+    badgeEl.classList.add('visible');
+
+    badgeFadeTimer = setTimeout(() => {
+      if (badgeEl) badgeEl.classList.remove('visible');
+      badgeHideTimer = setTimeout(() => {
+        try {
+          if (badgeHost && badgeHost.matches(':popover-open')) {
+            badgeHost.hidePopover();
+          }
+        } catch {
+          // Ignore if already hidden or detached.
+        }
+      }, BADGE_FADE_MS + 20);
+    }, BADGE_VISIBLE_MS);
+  }
+
+  function handleMediaLoad(event) {
+    if (!(event.target instanceof HTMLMediaElement)) return;
+    lastLoadTime = Date.now();
+    enforceCount = 0;
+    applySpeedToElement(event.target, targetSpeed);
+  }
+
+  function handleMediaPlay(event) {
+    if (!(event.target instanceof HTMLMediaElement)) return;
+    applySpeedToElement(event.target, targetSpeed);
+  }
+
+  function handleRateChange(event) {
+    if (isApplying) return;
+    const el = event.target;
+    if (!(el instanceof HTMLMediaElement)) return;
+    if (
+      targetSpeed !== DEFAULT_SPEED &&
+      enforceCount < 4 &&
+      Math.abs(el.playbackRate - targetSpeed) > 0.001 &&
+      Date.now() - lastLoadTime < ENFORCE_WINDOW_MS
+    ) {
+      enforceCount += 1;
+      applySpeedToElement(el, targetSpeed);
+    }
+  }
+
+  function handleKeyDown(event) {
+    if (event.defaultPrevented || event.isComposing) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+
+    const key = event.key.toLowerCase();
+    if (key !== 'a' && key !== 's' && key !== 'd') return;
+    if (isEditableTarget(event)) return;
+
+    const media = getMediaElements(true);
+    if (media.length === 0) return;
+
+    let nextSpeed;
+    if (key === 'a') {
+      nextSpeed = clampSpeed(targetSpeed - STEP);
+    } else if (key === 'd') {
+      nextSpeed = clampSpeed(targetSpeed + STEP);
+    } else {
+      if (event.repeat) return;
+      nextSpeed = DEFAULT_SPEED;
+    }
+
+    targetSpeed = nextSpeed;
+    applySpeedToList(media, targetSpeed);
+    showBadge(targetSpeed, media);
+    saveSpeed(targetSpeed);
+  }
+
+  document.addEventListener('emptied', handleMediaLoad, true);
+  document.addEventListener('loadstart', handleMediaLoad, true);
+  document.addEventListener('loadedmetadata', handleMediaLoad, true);
+  document.addEventListener('play', handleMediaPlay, true);
+  document.addEventListener('playing', handleMediaPlay, true);
+  document.addEventListener('ratechange', handleRateChange, true);
+  document.addEventListener('keydown', handleKeyDown, true);
+
+  document.addEventListener('DOMContentLoaded', () => {
+    const media = getMediaElements(true);
+    if (media.length > 0) applySpeedToList(media, targetSpeed);
+  }, { once: true });
+
+  chrome.storage.local.get({ [STORAGE_KEY]: DEFAULT_SPEED }, (result) => {
+    targetSpeed = clampSpeed(result[STORAGE_KEY]);
+    const media = getMediaElements(true);
+    if (media.length > 0) applySpeedToList(media, targetSpeed);
+  });
+
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== 'local' || !changes[STORAGE_KEY]) return;
+    const nextSpeed = clampSpeed(changes[STORAGE_KEY].newValue);
+    if (Math.abs(nextSpeed - targetSpeed) < 0.0005) return;
+    targetSpeed = nextSpeed;
+    const media = getMediaElements(true);
+    if (media.length > 0) applySpeedToList(media, targetSpeed);
+  });
+
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (!message || message.type !== 'SET_SPEED') return;
+
+    targetSpeed = clampSpeed(message.speed);
+    const media = getMediaElements(true);
+    if (media.length > 0) {
+      applySpeedToList(media, targetSpeed);
+      if (message.showBadge) showBadge(targetSpeed, media);
+    }
+    sendResponse({
+      speed: targetSpeed,
+      mediaCount: media.length,
+    });
+  });
+})();

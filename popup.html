@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LiteSpeed</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="card">
+    <header class="header">
+      <span class="title">LiteSpeed</span>
+      <span id="speedPill" class="pill">1.0x</span>
+    </header>
+
+    <div class="control-row">
+      <div class="input-wrap">
+        <input
+          id="speedInput"
+          type="text"
+          inputmode="decimal"
+          autocomplete="off"
+          spellcheck="false"
+          aria-label="Playback speed"
+          placeholder="1.0"
+        >
+        <span class="unit">x</span>
+      </div>
+
+      <div class="arrows">
+        <button
+          id="upBtn"
+          class="arrow-btn"
+          type="button"
+          title="Increase speed (+0.1x)"
+          aria-label="Increase speed by 0.1x"
+        >&#9650;</button>
+        <button
+          id="downBtn"
+          class="arrow-btn"
+          type="button"
+          title="Decrease speed (-0.1x)"
+          aria-label="Decrease speed by 0.1x"
+        >&#9660;</button>
+      </div>
+    </div>
+
+    <button id="resetBtn" class="reset-btn" type="button">
+      Normal Speed (1.0x)
+    </button>
+
+    <footer class="hints" aria-label="Keyboard shortcuts">
+      <span><kbd>A</kbd> -0.1x</span>
+      <span><kbd>S</kbd> 1.0x</span>
+      <span><kbd>D</kbd> +0.1x</span>
+    </footer>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>
