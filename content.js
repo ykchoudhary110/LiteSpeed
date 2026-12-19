@@ -108,13 +108,18 @@
 
   function saveState(patch) {
     try {
-      chrome.storage.local.set(patch);
-      chrome.runtime.sendMessage(
-        { type: 'SYNC_BADGE', speed: targetSpeed, enabled: isEnabled },
-        () => {
-          void chrome.runtime.lastError;
+      chrome.storage.local.set(patch, () => {
+        try {
+          chrome.runtime.sendMessage(
+            { type: 'SYNC_BADGE', speed: targetSpeed, enabled: isEnabled },
+            () => {
+              void chrome.runtime.lastError;
+            }
+          );
+        } catch {
+          // Ignore if extension context was invalidated after reload.
         }
-      );
+      });
     } catch {
       // Ignore if extension context was invalidated after reload.
     }

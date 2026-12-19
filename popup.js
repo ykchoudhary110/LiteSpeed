@@ -18,6 +18,7 @@
 
   let currentSpeed = DEFAULT_SPEED;
   let isEnabled = true;
+  let isInputDirty = false;
   let holdDelayTimer = 0;
   let holdRepeatTimer = 0;
 
@@ -43,6 +44,7 @@
     if (card) card.classList.toggle('is-off', !enabled);
     if (updateInput) {
       speedInput.value = formatted;
+      isInputDirty = false;
     }
   }
 
@@ -60,6 +62,7 @@
   function applySpeed(nextSpeed, updateInput = true) {
     currentSpeed = clampSpeed(nextSpeed);
     isEnabled = true;
+    isInputDirty = false;
     render(currentSpeed, isEnabled, updateInput);
     syncToolbarBadge(currentSpeed, isEnabled);
     chrome.storage.local.set({ [SPEED_KEY]: currentSpeed, [ENABLED_KEY]: true });
@@ -84,6 +87,7 @@
   }
 
   function commitRawInput() {
+    isInputDirty = false;
     const raw = speedInput.value.trim().replace(',', '.');
     if (!raw) {
       render(currentSpeed, isEnabled, true);
@@ -131,6 +135,7 @@
   toggleBtn.addEventListener('click', toggleEnabled);
 
   speedInput.addEventListener('input', () => {
+    isInputDirty = true;
     const raw = speedInput.value.trim().replace(',', '.');
     if (!raw || raw.endsWith('.')) return;
     const parsed = Number(raw);
@@ -154,7 +159,9 @@
     }
   });
 
-  speedInput.addEventListener('blur', commitRawInput);
+  speedInput.addEventListener('blur', () => {
+    if (isInputDirty) commitRawInput();
+  });
 
   bindArrowButton(upBtn, STEP);
   bindArrowButton(downBtn, -STEP);
