@@ -32,11 +32,19 @@
   let enforceCount = 0;
   let isApplying = false;
   const hookedShadowRoots = new WeakSet();
+  const knownShadowRoots = [];
 
   let badgeHost = null;
   let badgeEl = null;
+  let badgeVisible = false;
   let badgeFadeTimer = 0;
   let badgeHideTimer = 0;
+  let badgeRaf = 0;
+
+  let pendingPatch = null;
+  let lastSaveTime = 0;
+  let saveFlushTimer = 0;
+  const SAVE_THROTTLE_MS = 100;
 
   function clampSpeed(value) {
     const num = Number(value);
@@ -53,17 +61,24 @@
   function hookShadowRoot(sr) {
     if (hookedShadowRoots.has(sr)) return;
     hookedShadowRoots.add(sr);
-    sr.addEventListener('emptied', handleMediaLoad, true);
-    sr.addEventListener('loadstart', handleMediaLoad, true);
-    sr.addEventListener('loadedmetadata', handleMediaLoad, true);
-    sr.addEventListener('play', handleMediaPlay, true);
-    sr.addEventListener('playing', handleMediaPlay, true);
-    sr.addEventListener('ratechange', handleRateChange, true);
+    knownShadowRoots.push(sr);
+    sr.addEventListener('emptied', handleMediaLoad, { capture: true, passive: true });
+    sr.addEventListener('loadstart', handleMediaLoad, { capture: true, passive: true });
+    sr.addEventListener('loadedmetadata', handleMediaLoad, { capture: true, passive: true });
+    sr.addEventListener('play', handleMediaPlay, { capture: true, passive: true });
+    sr.addEventListener('playing', handleMediaPlay, { capture: true, passive: true });
+    sr.addEventListener('ratechange', handleRateChange, { capture: true, passive: true });
   }
 
-  function getMediaElements(includeShadow = false) {
+  function getMediaElements(scanShadow = false) {
     const media = Array.from(document.querySelectorAll('video, audio'));
-    if (!includeShadow && media.length > 0) return media;
+    for (let i = 0; i < knownShadowRoots.length; i++) {
+      const sr = knownShadowRoots[i];
+      if (sr.host && sr.host.isConnected) {
+        media.push(...sr.querySelectorAll('video, audio'));
+      }
+    }
+    if (!scanShadow || media.length > 0) return media;
 
     const stack = [document];
     while (stack.length > 0) {
@@ -108,7 +123,13 @@
     }
   }
 
-  function saveState(patch) {
+  function flushState() {
+    if (!pendingPatch) return;
+    const patch = pendingPatch;
+    pendingPatch = null;
+    clearTimeout(saveFlushTimer);
+    saveFlushTimer = 0;
+    lastSaveTime = Date.now();
     try {
       chrome.storage.local.set(patch, () => {
         try {
@@ -124,6 +145,18 @@
       });
     } catch {
       // Ignore if extension context was invalidated after reload.
+    }
+  }
+
+  function saveState(patch, immediate = false) {
+    pendingPatch = pendingPatch ? Object.assign(pendingPatch, patch) : { ...patch };
+    const elapsed = Date.now() - lastSaveTime;
+    if (immediate || elapsed >= SAVE_THROTTLE_MS) {
+      flushState();
+      return;
+    }
+    if (!saveFlushTimer) {
+      saveFlushTimer = setTimeout(flushState, SAVE_THROTTLE_MS - elapsed);
     }
   }
 
@@ -196,6 +229,8 @@
       }
       .ls-badge {
         position: fixed;
+        min-width: 44px;
+        text-align: center;
         padding: 5px 10px;
         border-radius: 7px;
         background: rgba(15, 23, 42, 0.86);
@@ -207,6 +242,8 @@
         font-variant-numeric: tabular-nums;
         pointer-events: none;
         user-select: none;
+        contain: layout style;
+        will-change: opacity, transform;
         opacity: 0;
         transform: translateY(-2px);
         transition: opacity ${BADGE_FADE_MS}ms ease, transform ${BADGE_FADE_MS}ms ease;
@@ -251,27 +288,39 @@
     ensureBadge();
     if (!mountBadgeHost()) return;
 
-    const primary = findPrimaryVideo(media);
-    let top = 16;
-    let left = 16;
-    if (primary) {
-      left = Math.max(12, Math.min(window.innerWidth - 110, Math.round(primary.rect.left + 14)));
-      top = Math.max(12, Math.min(window.innerHeight - 42, Math.round(primary.rect.top + 14)));
+    if (!badgeVisible) {
+      const primary = findPrimaryVideo(media);
+      let top = 16;
+      let left = 16;
+      if (primary) {
+        left = Math.max(12, Math.min(window.innerWidth - 110, Math.round(primary.rect.left + 14)));
+        top = Math.max(12, Math.min(window.innerHeight - 42, Math.round(primary.rect.top + 14)));
+      }
+      badgeEl.style.left = `${left}px`;
+      badgeEl.style.top = `${top}px`;
     }
 
-    badgeEl.style.left = `${left}px`;
-    badgeEl.style.top = `${top}px`;
     badgeEl.textContent = text;
     badgeEl.classList.toggle('off', isOff);
 
     clearTimeout(badgeFadeTimer);
     clearTimeout(badgeHideTimer);
 
-    // Force reflow so rapid key presses cleanly keep the badge visible.
-    void badgeEl.offsetWidth;
-    badgeEl.classList.add('visible');
+    if (!badgeVisible) {
+      badgeVisible = true;
+      if (typeof requestAnimationFrame === 'function') {
+        if (badgeRaf) cancelAnimationFrame(badgeRaf);
+        badgeRaf = requestAnimationFrame(() => {
+          badgeRaf = 0;
+          if (badgeEl && badgeVisible) badgeEl.classList.add('visible');
+        });
+      } else {
+        badgeEl.classList.add('visible');
+      }
+    }
 
     badgeFadeTimer = setTimeout(() => {
+      badgeVisible = false;
       if (badgeEl) badgeEl.classList.remove('visible');
       badgeHideTimer = setTimeout(() => {
         try {
@@ -328,7 +377,7 @@
       const media = getMediaElements(true);
       if (media.length > 0) applyEffectiveSpeed(media);
       showBadge(isEnabled ? `ON · ${formatSpeed(targetSpeed)}` : 'OFF', media, !isEnabled);
-      saveState({ [ENABLED_KEY]: isEnabled });
+      saveState({ [ENABLED_KEY]: isEnabled }, true);
       return;
     }
 
@@ -338,6 +387,7 @@
     if (media.length === 0) return;
 
     let nextSpeed;
+    let immediate = false;
     const patch = {};
     if (key === 'a') {
       nextSpeed = clampSpeed(targetSpeed - STEP);
@@ -345,6 +395,7 @@
       nextSpeed = clampSpeed(targetSpeed + STEP);
     } else {
       if (event.repeat) return;
+      immediate = true;
       if (Math.abs(targetSpeed - DEFAULT_SPEED) >= 0.0005) {
         lastSpeed = targetSpeed;
         patch[LAST_SPEED_KEY] = lastSpeed;
@@ -360,25 +411,35 @@
     patch[SPEED_KEY] = targetSpeed;
     applyEffectiveSpeed(media);
     showBadge(formatSpeed(targetSpeed), media, false);
-    saveState(patch);
+    saveState(patch, immediate);
   }
 
-  document.addEventListener('emptied', handleMediaLoad, true);
-  document.addEventListener('loadstart', handleMediaLoad, true);
-  document.addEventListener('loadedmetadata', handleMediaLoad, true);
-  document.addEventListener('play', handleMediaPlay, true);
-  document.addEventListener('playing', handleMediaPlay, true);
-  document.addEventListener('ratechange', handleRateChange, true);
-  document.addEventListener('keydown', handleKeyDown, true);
+  const PASSIVE_CAPTURE = { capture: true, passive: true };
+  document.addEventListener('emptied', handleMediaLoad, PASSIVE_CAPTURE);
+  document.addEventListener('loadstart', handleMediaLoad, PASSIVE_CAPTURE);
+  document.addEventListener('loadedmetadata', handleMediaLoad, PASSIVE_CAPTURE);
+  document.addEventListener('play', handleMediaPlay, PASSIVE_CAPTURE);
+  document.addEventListener('playing', handleMediaPlay, PASSIVE_CAPTURE);
+  document.addEventListener('ratechange', handleRateChange, PASSIVE_CAPTURE);
+  document.addEventListener('keydown', handleKeyDown, PASSIVE_CAPTURE);
+
+  window.addEventListener('pagehide', flushState, { passive: true });
+  document.addEventListener(
+    'visibilitychange',
+    () => {
+      if (document.visibilityState === 'hidden') flushState();
+    },
+    { passive: true }
+  );
 
   document.addEventListener(
     'DOMContentLoaded',
     () => {
-      if (!isEnabled) return;
-      const media = getMediaElements(true);
+      if (!isEnabled || Math.abs(targetSpeed - DEFAULT_SPEED) < 0.0005) return;
+      const media = getMediaElements(false);
       if (media.length > 0) applyEffectiveSpeed(media);
     },
-    { once: true }
+    { once: true, passive: true }
   );
 
   chrome.storage.local.get(
@@ -387,8 +448,8 @@
       targetSpeed = clampSpeed(result[SPEED_KEY]);
       lastSpeed = clampSpeed(result[LAST_SPEED_KEY]);
       isEnabled = result[ENABLED_KEY] !== false;
-      if (!isEnabled) return;
-      const media = getMediaElements(true);
+      if (!isEnabled || Math.abs(targetSpeed - DEFAULT_SPEED) < 0.0005) return;
+      const media = getMediaElements(false);
       if (media.length > 0) applyEffectiveSpeed(media);
     }
   );
@@ -418,7 +479,7 @@
     }
 
     if (!changed) return;
-    const media = getMediaElements(true);
+    const media = getMediaElements(false);
     if (media.length > 0) applyEffectiveSpeed(media);
   });
 
