@@ -5,7 +5,8 @@
   const MAX_SPEED = 16.0;
   const DEFAULT_SPEED = 1.0;
   const STEP = 0.1;
-  const STORAGE_KEY = 'playbackSpeed';
+  const SPEED_KEY = 'playbackSpeed';
+  const ENABLED_KEY = 'enabled';
   const ENFORCE_WINDOW_MS = 2500;
   const BADGE_VISIBLE_MS = 850;
   const BADGE_FADE_MS = 200;
@@ -24,6 +25,7 @@
   ]);
 
   let targetSpeed = DEFAULT_SPEED;
+  let isEnabled = true;
   let lastLoadTime = 0;
   let enforceCount = 0;
   let isApplying = false;
@@ -97,15 +99,16 @@
     }
   }
 
-  function applySpeedToList(media, speed) {
+  function applyEffectiveSpeed(media) {
+    const effective = isEnabled ? targetSpeed : DEFAULT_SPEED;
     for (let i = 0; i < media.length; i++) {
-      applySpeedToElement(media[i], speed);
+      applySpeedToElement(media[i], effective);
     }
   }
 
-  function saveSpeed(speed) {
+  function saveState(patch) {
     try {
-      chrome.storage.local.set({ [STORAGE_KEY]: speed });
+      chrome.storage.local.set(patch);
     } catch {
       // Ignore if extension context was invalidated after reload.
     }
@@ -182,9 +185,9 @@
         position: fixed;
         padding: 5px 10px;
         border-radius: 7px;
-        background: rgba(15, 23, 42, 0.84);
+        background: rgba(15, 23, 42, 0.86);
         color: #f8fafc;
-        border: 1px solid rgba(56, 189, 248, 0.4);
+        border: 1px solid rgba(56, 189, 248, 0.45);
         box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
         font: 600 13px/1.1 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         letter-spacing: 0.01em;
@@ -194,6 +197,10 @@
         opacity: 0;
         transform: translateY(-2px);
         transition: opacity ${BADGE_FADE_MS}ms ease, transform ${BADGE_FADE_MS}ms ease;
+      }
+      .ls-badge.off {
+        border-color: rgba(248, 113, 113, 0.65);
+        color: #fecaca;
       }
       .ls-badge.visible {
         opacity: 1;
@@ -227,7 +234,7 @@
     return true;
   }
 
-  function showBadge(speed, media) {
+  function showBadge(text, media, isOff = false) {
     ensureBadge();
     if (!mountBadgeHost()) return;
 
@@ -235,13 +242,14 @@
     let top = 16;
     let left = 16;
     if (primary) {
-      left = Math.max(12, Math.min(window.innerWidth - 88, Math.round(primary.rect.left + 14)));
+      left = Math.max(12, Math.min(window.innerWidth - 110, Math.round(primary.rect.left + 14)));
       top = Math.max(12, Math.min(window.innerHeight - 42, Math.round(primary.rect.top + 14)));
     }
 
     badgeEl.style.left = `${left}px`;
     badgeEl.style.top = `${top}px`;
-    badgeEl.textContent = formatSpeed(speed);
+    badgeEl.textContent = text;
+    badgeEl.classList.toggle('off', isOff);
 
     clearTimeout(badgeFadeTimer);
     clearTimeout(badgeHideTimer);
@@ -265,6 +273,7 @@
   }
 
   function handleMediaLoad(event) {
+    if (!isEnabled) return;
     if (!(event.target instanceof HTMLMediaElement)) return;
     lastLoadTime = Date.now();
     enforceCount = 0;
@@ -272,12 +281,13 @@
   }
 
   function handleMediaPlay(event) {
+    if (!isEnabled) return;
     if (!(event.target instanceof HTMLMediaElement)) return;
     applySpeedToElement(event.target, targetSpeed);
   }
 
   function handleRateChange(event) {
-    if (isApplying) return;
+    if (!isEnabled || isApplying) return;
     const el = event.target;
     if (!(el instanceof HTMLMediaElement)) return;
     if (
@@ -296,8 +306,20 @@
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
 
     const key = event.key.toLowerCase();
-    if (key !== 'a' && key !== 's' && key !== 'd') return;
+    if (key !== 'w' && key !== 'a' && key !== 's' && key !== 'd') return;
     if (isEditableTarget(event)) return;
+
+    if (key === 'w') {
+      if (event.repeat) return;
+      isEnabled = !isEnabled;
+      const media = getMediaElements(true);
+      if (media.length > 0) applyEffectiveSpeed(media);
+      showBadge(isEnabled ? `ON · ${formatSpeed(targetSpeed)}` : 'OFF', media, !isEnabled);
+      saveState({ [ENABLED_KEY]: isEnabled });
+      return;
+    }
+
+    if (!isEnabled) return;
 
     const media = getMediaElements(true);
     if (media.length === 0) return;
@@ -313,9 +335,9 @@
     }
 
     targetSpeed = nextSpeed;
-    applySpeedToList(media, targetSpeed);
-    showBadge(targetSpeed, media);
-    saveSpeed(targetSpeed);
+    applyEffectiveSpeed(media);
+    showBadge(formatSpeed(targetSpeed), media, false);
+    saveState({ [SPEED_KEY]: targetSpeed });
   }
 
   document.addEventListener('emptied', handleMediaLoad, true);
@@ -326,38 +348,82 @@
   document.addEventListener('ratechange', handleRateChange, true);
   document.addEventListener('keydown', handleKeyDown, true);
 
-  document.addEventListener('DOMContentLoaded', () => {
-    const media = getMediaElements(true);
-    if (media.length > 0) applySpeedToList(media, targetSpeed);
-  }, { once: true });
+  document.addEventListener(
+    'DOMContentLoaded',
+    () => {
+      if (!isEnabled) return;
+      const media = getMediaElements(true);
+      if (media.length > 0) applyEffectiveSpeed(media);
+    },
+    { once: true }
+  );
 
-  chrome.storage.local.get({ [STORAGE_KEY]: DEFAULT_SPEED }, (result) => {
-    targetSpeed = clampSpeed(result[STORAGE_KEY]);
-    const media = getMediaElements(true);
-    if (media.length > 0) applySpeedToList(media, targetSpeed);
-  });
+  chrome.storage.local.get(
+    { [SPEED_KEY]: DEFAULT_SPEED, [ENABLED_KEY]: true },
+    (result) => {
+      targetSpeed = clampSpeed(result[SPEED_KEY]);
+      isEnabled = result[ENABLED_KEY] !== false;
+      if (!isEnabled) return;
+      const media = getMediaElements(true);
+      if (media.length > 0) applyEffectiveSpeed(media);
+    }
+  );
 
   chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== 'local' || !changes[STORAGE_KEY]) return;
-    const nextSpeed = clampSpeed(changes[STORAGE_KEY].newValue);
-    if (Math.abs(nextSpeed - targetSpeed) < 0.0005) return;
-    targetSpeed = nextSpeed;
+    if (areaName !== 'local') return;
+    let changed = false;
+
+    if (changes[SPEED_KEY]) {
+      const nextSpeed = clampSpeed(changes[SPEED_KEY].newValue);
+      if (Math.abs(nextSpeed - targetSpeed) >= 0.0005) {
+        targetSpeed = nextSpeed;
+        changed = true;
+      }
+    }
+
+    if (changes[ENABLED_KEY]) {
+      const nextEnabled = changes[ENABLED_KEY].newValue !== false;
+      if (nextEnabled !== isEnabled) {
+        isEnabled = nextEnabled;
+        changed = true;
+      }
+    }
+
+    if (!changed) return;
     const media = getMediaElements(true);
-    if (media.length > 0) applySpeedToList(media, targetSpeed);
+    if (media.length > 0) applyEffectiveSpeed(media);
   });
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (!message || message.type !== 'SET_SPEED') return;
+    if (!message || typeof message !== 'object') return;
 
-    targetSpeed = clampSpeed(message.speed);
-    const media = getMediaElements(true);
-    if (media.length > 0) {
-      applySpeedToList(media, targetSpeed);
-      if (message.showBadge) showBadge(targetSpeed, media);
+    if (message.type === 'SET_SPEED') {
+      targetSpeed = clampSpeed(message.speed);
+      if (typeof message.enabled === 'boolean') {
+        isEnabled = message.enabled;
+      }
+      const media = getMediaElements(true);
+      if (media.length > 0) applyEffectiveSpeed(media);
+      if (message.showBadge && (media.length > 0 || message.forceBadge)) {
+        const text = isEnabled ? formatSpeed(targetSpeed) : 'OFF';
+        showBadge(text, media, !isEnabled);
+      }
+      sendResponse({ speed: targetSpeed, enabled: isEnabled, mediaCount: media.length });
+      return;
     }
-    sendResponse({
-      speed: targetSpeed,
-      mediaCount: media.length,
-    });
+
+    if (message.type === 'SET_ENABLED') {
+      isEnabled = message.enabled !== false;
+      const media = getMediaElements(true);
+      if (media.length > 0) applyEffectiveSpeed(media);
+      if (message.showBadge) {
+        showBadge(
+          isEnabled ? `ON · ${formatSpeed(targetSpeed)}` : 'OFF',
+          media,
+          !isEnabled
+        );
+      }
+      sendResponse({ speed: targetSpeed, enabled: isEnabled, mediaCount: media.length });
+    }
   });
 })();

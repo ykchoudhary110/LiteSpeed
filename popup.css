@@ -7,6 +7,8 @@
   --muted: #94a3b8;
   --accent: #22d3ee;
   --accent-dim: rgba(34, 211, 238, 0.14);
+  --off: #f87171;
+  --off-dim: rgba(239, 68, 68, 0.16);
 }
 
 @media (prefers-color-scheme: light) {
@@ -19,6 +21,8 @@
     --muted: #64748b;
     --accent: #0891b2;
     --accent-dim: rgba(8, 145, 178, 0.12);
+    --off: #dc2626;
+    --off-dim: rgba(220, 38, 38, 0.12);
   }
 }
 
@@ -29,7 +33,7 @@
 }
 
 body {
-  width: 224px;
+  width: 248px;
   background: var(--bg);
   color: var(--text);
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -45,16 +49,54 @@ body {
   gap: 10px;
 }
 
+.card.is-off .control-row,
+.card.is-off .reset-btn {
+  opacity: 0.55;
+}
+
 .header {
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .title {
   font-weight: 700;
   font-size: 13px;
   letter-spacing: 0.01em;
+}
+
+.toggle-btn {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
+}
+
+.toggle-btn.off {
+  background: var(--off-dim);
+  color: var(--off);
+  border-color: var(--off-dim);
+}
+
+.toggle-btn:hover {
+  border-color: var(--accent);
+}
+
+.toggle-btn.off:hover {
+  border-color: var(--off);
 }
 
 .pill {
@@ -169,7 +211,7 @@ body {
   justify-content: space-between;
   padding-top: 2px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 10.5px;
   font-variant-numeric: tabular-nums;
 }
 

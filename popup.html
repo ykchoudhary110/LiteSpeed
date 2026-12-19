@@ -10,7 +10,15 @@
   <main class="card">
     <header class="header">
       <span class="title">LiteSpeed</span>
-      <span id="speedPill" class="pill">1.0x</span>
+      <div class="header-right">
+        <button
+          id="toggleBtn"
+          class="toggle-btn"
+          type="button"
+          title="Toggle extension On/Off (W)"
+        >ON</button>
+        <span id="speedPill" class="pill">1.0x</span>
+      </div>
     </header>
 
     <div class="control-row">
@@ -50,9 +58,10 @@
     </button>
 
     <footer class="hints" aria-label="Keyboard shortcuts">
-      <span><kbd>A</kbd> -0.1x</span>
-      <span><kbd>S</kbd> 1.0x</span>
-      <span><kbd>D</kbd> +0.1x</span>
+      <span><kbd>W</kbd> On/Off</span>
+      <span><kbd>A</kbd> -0.1</span>
+      <span><kbd>S</kbd> 1.0</span>
+      <span><kbd>D</kbd> +0.1</span>
     </footer>
   </main>
 

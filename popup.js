@@ -5,8 +5,11 @@
   const MAX_SPEED = 16.0;
   const DEFAULT_SPEED = 1.0;
   const STEP = 0.1;
-  const STORAGE_KEY = 'playbackSpeed';
+  const SPEED_KEY = 'playbackSpeed';
+  const ENABLED_KEY = 'enabled';
 
+  const card = document.querySelector('.card');
+  const toggleBtn = document.getElementById('toggleBtn');
   const speedInput = document.getElementById('speedInput');
   const speedPill = document.getElementById('speedPill');
   const upBtn = document.getElementById('upBtn');
@@ -14,6 +17,7 @@
   const resetBtn = document.getElementById('resetBtn');
 
   let currentSpeed = DEFAULT_SPEED;
+  let isEnabled = true;
   let holdDelayTimer = 0;
   let holdRepeatTimer = 0;
 
@@ -29,46 +33,62 @@
     return Number.isInteger(rounded) ? `${rounded}.0` : String(rounded);
   }
 
-  function render(speed, updateInput = true) {
+  function render(speed, enabled, updateInput = true) {
     const formatted = formatInputValue(speed);
     speedPill.textContent = `${formatted}x`;
-    resetBtn.disabled = Math.abs(speed - DEFAULT_SPEED) < 0.0005;
+    resetBtn.disabled = enabled && Math.abs(speed - DEFAULT_SPEED) < 0.0005;
+    toggleBtn.textContent = enabled ? 'ON' : 'OFF';
+    toggleBtn.classList.toggle('off', !enabled);
+    if (card) card.classList.toggle('is-off', !enabled);
     if (updateInput) {
       speedInput.value = formatted;
     }
   }
 
-  function broadcastToActiveTab(speed) {
+  function sendToActiveTab(message) {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
       const tab = tabs && tabs[0];
       if (!tab || typeof tab.id !== 'number') return;
-      chrome.tabs.sendMessage(
-        tab.id,
-        { type: 'SET_SPEED', speed, showBadge: true },
-        () => {
-          // Ignore errors on restricted browser pages without content scripts.
-          void chrome.runtime.lastError;
-        }
-      );
+      chrome.tabs.sendMessage(tab.id, message, () => {
+        // Ignore errors on restricted browser pages without content scripts.
+        void chrome.runtime.lastError;
+      });
     });
   }
 
   function applySpeed(nextSpeed, updateInput = true) {
     currentSpeed = clampSpeed(nextSpeed);
-    render(currentSpeed, updateInput);
-    chrome.storage.local.set({ [STORAGE_KEY]: currentSpeed });
-    broadcastToActiveTab(currentSpeed);
+    isEnabled = true;
+    render(currentSpeed, isEnabled, updateInput);
+    chrome.storage.local.set({ [SPEED_KEY]: currentSpeed, [ENABLED_KEY]: true });
+    sendToActiveTab({
+      type: 'SET_SPEED',
+      speed: currentSpeed,
+      enabled: true,
+      showBadge: true,
+    });
+  }
+
+  function toggleEnabled() {
+    isEnabled = !isEnabled;
+    render(currentSpeed, isEnabled, false);
+    chrome.storage.local.set({ [ENABLED_KEY]: isEnabled });
+    sendToActiveTab({
+      type: 'SET_ENABLED',
+      enabled: isEnabled,
+      showBadge: true,
+    });
   }
 
   function commitRawInput() {
     const raw = speedInput.value.trim().replace(',', '.');
     if (!raw) {
-      render(currentSpeed, true);
+      render(currentSpeed, isEnabled, true);
       return;
     }
     const parsed = Number(raw);
     if (!Number.isFinite(parsed)) {
-      render(currentSpeed, true);
+      render(currentSpeed, isEnabled, true);
       return;
     }
     applySpeed(parsed, true);
@@ -100,11 +120,12 @@
     btn.addEventListener('pointerleave', stopHold);
     btn.addEventListener('pointercancel', stopHold);
 
-    // Support keyboard activation (Enter / Space) without double-firing on mouse click.
     btn.addEventListener('click', (e) => {
       if (e.detail === 0) stepSpeed(delta);
     });
   }
+
+  toggleBtn.addEventListener('click', toggleEnabled);
 
   speedInput.addEventListener('input', () => {
     const raw = speedInput.value.trim().replace(',', '.');
@@ -142,17 +163,24 @@
   });
 
   chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== 'local' || !changes[STORAGE_KEY]) return;
-    const next = clampSpeed(changes[STORAGE_KEY].newValue);
-    if (Math.abs(next - currentSpeed) < 0.0005) return;
-    currentSpeed = next;
-    render(currentSpeed, document.activeElement !== speedInput);
+    if (areaName !== 'local') return;
+    if (changes[SPEED_KEY]) {
+      currentSpeed = clampSpeed(changes[SPEED_KEY].newValue);
+    }
+    if (changes[ENABLED_KEY]) {
+      isEnabled = changes[ENABLED_KEY].newValue !== false;
+    }
+    render(currentSpeed, isEnabled, document.activeElement !== speedInput);
   });
 
-  chrome.storage.local.get({ [STORAGE_KEY]: DEFAULT_SPEED }, (result) => {
-    currentSpeed = clampSpeed(result[STORAGE_KEY]);
-    render(currentSpeed, true);
-    speedInput.focus();
-    speedInput.select();
-  });
+  chrome.storage.local.get(
+    { [SPEED_KEY]: DEFAULT_SPEED, [ENABLED_KEY]: true },
+    (result) => {
+      currentSpeed = clampSpeed(result[SPEED_KEY]);
+      isEnabled = result[ENABLED_KEY] !== false;
+      render(currentSpeed, isEnabled, true);
+      speedInput.focus();
+      speedInput.select();
+    }
+  );
 })();
