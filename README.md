@@ -38,8 +38,7 @@ An ultra-lightweight Manifest V3 browser extension for Chrome, Edge, and Brave t
 
 ## Files & Architecture
 - `manifest.json` — Manifest V3 config (`storage` permission only, event-driven service worker + `<all_urls>` content script).
-- `badge.js` — Shared toolbar badge formatter and updater (`OFF` vs. active speed).
-- `background.js` — Tiny event-driven service worker that wakes on `storage.onChanged`, direct sync messages, or browser startup to keep the toolbar icon badge up to date.
-- `content.js` — Lightweight media event listener + `O`/`A`/`S`/`D` hotkey handler + Shadow DOM status/speed badge overlay.
-- `popup.html`, `popup.css`, `popup.js` — Minimal adaptive light/dark popup UI with ON/OFF toggle, speed input, and arrow controls.
-- `icons/` — 16×16, 48×48, and 128×128 PNG extension icons.
+- `background.js` — Standalone event-driven service worker (~1.1 KB) that wakes on `storage.onChanged`, `SYNC_BADGE` messages, or browser startup to keep the toolbar icon badge (`OFF` or current speed) updated, and sleeps at `0%` CPU when idle.
+- `content.js` — Zero-dependency media event listener + `O`/`A`/`S`/`D` hotkey handler + `contain: strict` Shadow DOM status/speed badge overlay.
+- `popup.html`, `popup.js` — Minimal adaptive light/dark popup UI with inlined styles, ON/OFF toggle, speed input, and arrow controls.
+- `icons/` — 4-bit indexed palette 16×16, 48×48, and 128×128 PNG extension icons (~1.4 KB total).
